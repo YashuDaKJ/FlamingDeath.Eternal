@@ -6,7 +6,7 @@ import asyncio
 import random
 import certifi
 import aiohttp
-from threading import Thread
+from threading import Thread, Lock
 from typing import Literal, Optional
 from flask import Flask
 
@@ -49,6 +49,23 @@ MAX_TRACKED_USERS = 300                   # cap chat memory so RAM can't grow fo
 
 # Whole-word name trigger: "flamy", "flamingdeath", "flaming death"
 NAME_PATTERN = re.compile(r"\b(flamingdeath|flaming\s+death|flamy)\b", re.IGNORECASE)
+
+# Prefer Flash-Lite by default. Override with a comma-separated GEMINI_MODELS
+# environment variable if you have other models enabled for this API key.
+DEFAULT_GEMINI_MODELS = ('models/gemini-3.5-flash-lite',)
+_configured_models = [m.strip() for m in os.getenv('GEMINI_MODELS', '').split(',') if m.strip()]
+GEMINI_MODELS = tuple(
+    model if model.startswith('models/') else f'models/{model}'
+    for model in (_configured_models or DEFAULT_GEMINI_MODELS)
+)
+GEMINI_LOCATION_PAUSE_SECONDS = int(os.getenv('GEMINI_LOCATION_PAUSE_SECONDS', '300'))
+_GEMINI_LOCK = Lock()
+_gemini_location_blocked_until = 0.0
+
+
+def _is_gemini_location_error(error: str) -> bool:
+    low = error.lower()
+    return 'user location is not supported' in low or 'location is not supported' in low
 
 # ==========================================
 # 1. RENDER PORT BINDING VIA FLASK
@@ -103,6 +120,29 @@ if PROXY_URL:
     log(f"🌐 REST proxy active: routing API calls through {clean_proxy}")
 else:
     log("⚠️ No DISCORD_PROXY_URL set — REST calls go directly to Discord.")
+
+# Gemini uses a separate endpoint setting; DISCORD_PROXY_URL only affects Discord.
+GEMINI_API_ENDPOINT = os.getenv('GEMINI_API_ENDPOINT', '').strip().rstrip('/')
+if GEMINI_API_ENDPOINT:
+    log(f"🌐 Gemini API proxy active: {GEMINI_API_ENDPOINT}")
+log(f"🤖 Gemini chat models: {', '.join(GEMINI_MODELS)}")
+
+
+def _configure_genai(api_key: str):
+    if GEMINI_API_ENDPOINT:
+        genai.configure(api_key=api_key, transport='rest',
+                        client_options={'api_endpoint': GEMINI_API_ENDPOINT})
+    else:
+        genai.configure(api_key=api_key)
+
+
+def _generate_gemini_sync(api_key: str, model_name: str, instruction: str, contents):
+    # google-generativeai has process-global configuration; serialize configure + call.
+    with _GEMINI_LOCK:
+        _configure_genai(api_key)
+        model = genai.GenerativeModel(model_name=model_name, system_instruction=instruction)
+        response = model.generate_content(contents)
+        return (response.text or '').strip()
 
 # ==========================================
 # 3. DISCORD BOT CLASS DEFINITION
@@ -177,6 +217,11 @@ class FlamingDeathBot(commands.Bot):
             self.conversation_history[user_id] = hist[-15:]
 
     async def get_gemini_response(self, user_message: str, user_id, attachment_data=None) -> str:
+        global _gemini_location_blocked_until
+
+        if time.monotonic() < _gemini_location_blocked_until:
+            return "*ROAARRR!* 🎙️ *Gemini is temporarily unavailable because the API rejected the server's region. Please try again shortly.*"
+
         sys_prompt = getattr(faction_data, 'SYSTEM_PROMPT', '')
         fact_prompt = getattr(faction_data, 'FACTION_PROMPT', '')
         combined_instruction = f"{sys_prompt}\n\nAdditional Faction Information:\n{fact_prompt}"
@@ -184,28 +229,23 @@ class FlamingDeathBot(commands.Bot):
         track_history = attachment_data is None
         if track_history:
             self._remember(user_id, "user", user_message)
-            contents_payload = self.conversation_history[user_id]
+            contents_payload = list(self.conversation_history[user_id])
         else:
             contents_payload = [user_message, attachment_data]
 
         keys_to_try = API_KEYS.copy()
         random.shuffle(keys_to_try)
-
-        models_to_try = [
-            'models/gemini-3.6-flash',
-            'models/gemini-3.5-flash-lite'
-        ]
+        location_error_seen = False
 
         for key in keys_to_try:
-            genai.configure(api_key=key)
-            for model_name in models_to_try:
+            for model_name in GEMINI_MODELS:
                 try:
-                    model = genai.GenerativeModel(
-                        model_name=model_name,
-                        system_instruction=combined_instruction
+                    assistant_message = await asyncio.to_thread(
+                        _generate_gemini_sync, key, model_name,
+                        combined_instruction, contents_payload
                     )
-                    response = await asyncio.to_thread(model.generate_content, contents_payload)
-                    assistant_message = response.text
+                    if not assistant_message:
+                        raise ValueError("Gemini returned an empty response")
 
                     if track_history:
                         self._remember(user_id, "model", assistant_message)
@@ -213,19 +253,26 @@ class FlamingDeathBot(commands.Bot):
 
                 except Exception as e:
                     error_str = str(e)
-                    log(f"Error on key with model {model_name}: {error_str}")
+                    log(f"Error on key with model {model_name}: {error_str[:300]}")
+
+                    if _is_gemini_location_error(error_str):
+                        _gemini_location_blocked_until = (
+                            time.monotonic() + GEMINI_LOCATION_PAUSE_SECONDS
+                        )
+                        log(f"⚠️ Gemini location restriction detected; pausing Gemini attempts for {GEMINI_LOCATION_PAUSE_SECONDS}s.")
+                        location_error_seen = True
+                        break
 
                     if "429" in error_str or "quota" in error_str.lower() or "resource_exhausted" in error_str.lower():
                         await asyncio.sleep(3)
-                        continue
-                    else:
-                        break
+            if location_error_seen:
+                break
 
         # Every attempt failed: remove the unanswered user turn so history stays valid
         if track_history and self.conversation_history.get(user_id):
             self.conversation_history[user_id].pop()
 
-        return "*ROAARRR!* 🎙️ *My fiery broadcast is choked by static! Try again shortly!*"
+        return "*ROAARRR!* 🎙️ *My fiery broadcast is choked by static! Check the Gemini region or quota, then try again shortly!*"
 
     # ---------- Error handling ----------
     async def on_command_error(self, ctx: commands.Context, error: commands.CommandError):
