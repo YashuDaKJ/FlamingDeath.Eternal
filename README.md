@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="https://cdn.discordapp.com/attachments/1492172037500698758/1565733127073046579/1793283836740-removebg-preview.png?ex=6ae5fa1b&is=6ae4a89b&hm=6a3d3747c63baa9322499b9dd2088b9ab5e7a646187fc5d2ed01b5ec69d1fbea&" alt="FlamingDeath Logo" width="200"/>
-</p>
-
 # 🔥 FlamingDeath — Faction Gamification & AI Intelligence Core
 
 **FlamingDeath** serves as the dynamic interactive intelligence, RPG gamification engine, and co-guardian of the **Eternal** faction ecosystem. Built on asynchronous Python, `discord.py` and `motor`/MongoDB, it integrates **Gemini 2.5 Flash** to power conversational AI, multi-modal media analysis, shared faction memory, and a custom interactive economy built around the **Vrelars** currency.
