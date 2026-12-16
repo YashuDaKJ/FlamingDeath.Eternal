@@ -50,7 +50,7 @@ def build_help_embed() -> discord.Embed:
             "`wave` `sleep` `feed` `tickle` `stare` `bonk` `kick` `angry` `baka` `bite` "
             "`bleh` `blowkiss` `blush` `carry` `clap` `confused` `cry` `cuddle` `dance` "
             "`facepalm` `handhold` `handshake` `happy` `kabedon` `kiss` `lappillow` "
-            "`laugh` `lurk` `nod` `nom`\n\n"
+            "`laugh` `lurk` `nod` `chappal` `pillow` `cookie` `popcorn` `gg` `nom`\n\n"
             "🔥 **2 Ways to Use:**\n"
             "1️⃣ **Slash Command:** `/kick @user`, `/hug @user`, etc.\n"
             "2️⃣ **Direct Text:** `flamy kick @user` or `FLAMY KICK @user`"
