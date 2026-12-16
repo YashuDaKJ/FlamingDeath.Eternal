@@ -1,4 +1,6 @@
+import functools
 import random
+import time
 
 import discord
 from discord.ext import commands
@@ -6,6 +8,14 @@ from discord import app_commands
 import aiohttp
 
 FALLBACK_GIF = "https://media.tenor.com/gbf398P3xTEAAAAC/hug-anime.gif"
+COOLDOWN_SECONDS = 5
+
+# Our own actions (not from nekos.best). Paste direct GIF links here.
+# Empty = the message is sent without a GIF.
+CUSTOM_GIFS = {"chappal": "", "pillow": "", "cookie": "", "popcorn": "", "gg": ""}
+
+# These actions need someone to be mentioned
+NEEDS_TARGET = {"chappal", "pillow", "cookie"}
 
 # Static fallback used only if the live /endpoints fetch fails at startup
 STATIC_FALLBACK_CATEGORIES = {
@@ -17,6 +27,11 @@ STATIC_FALLBACK_CATEGORIES = {
 
 # Custom Command Descriptions for Discord Slash Commands (No "anime" word)
 COMMAND_DESCRIPTIONS = {
+    "chappal": "Throw a flying slipper at someone!",
+    "pillow": "Start a pillow fight!",
+    "cookie": "Give someone a cookie!",
+    "popcorn": "Grab popcorn and enjoy the drama!",
+    "gg": "Say good game!",
     "kick": "Kick a target through the server walls!",
     "punch": "Land a fatal punch that sends the target into another dimension!",
     "slap": "Slap the soul out of someone!",
@@ -76,11 +91,44 @@ COMMAND_DESCRIPTIONS = {
     "thumbsup": "Give a big thumbs up for approval!",
 }
 
+
 def _fmt_target(target: discord.abc.User | None, fallback: str = "everyone") -> str:
     return target.mention if target else fallback
 
+
+# Chappal has three random results
+CHAPPAL_TEXTS = {
+    "hit": [
+        "🩴 {a} threw a flying chappal (slipper) at {t}. Direct hit!",
+        "🩴 {a}'s chappal (slipper) found {t} with perfect aim. BONK!",
+    ],
+    "miss": [
+        "💨 {a} threw a chappal (slipper) at {t}... and missed!",
+        "💨 {t} dodged {a}'s flying slipper like a pro.",
+    ],
+    "boomerang": [
+        "🪃 {a} threw a chappal at {t}, but it came back and hit {a}!",
+    ],
+}
+
 # Randomized funny text variations for each action.
 FLAMINGDEATH_TEXTS = {
+    "pillow": [
+        "🛏️ {a} smacked {t} with a fluffy pillow. Pillow fight!",
+        "🪶 {a} hit {t} so softly that feathers flew everywhere.",
+    ],
+    "cookie": [
+        "🍪 {a} gave {t} a warm cookie. Friendship level up!",
+        "🍪 {a} shared their last cookie with {t}. That's real love.",
+    ],
+    "popcorn": [
+        "🍿 {a} grabbed popcorn to enjoy the drama with {t}.",
+        "🍿 {a} is watching {t} very closely. This is getting good.",
+    ],
+    "gg": [
+        "🎮 {a} says GG to {t}. Well played!",
+        "🏆 {a} tips their hat to {t}. Good game!",
+    ],
     "hug": [
         "{a} jumped in with a warm, dramatic hug for {t} and instantly made the room feel way too cozy.",
         "{a} wrapped {t} in a full-body hug and somehow turned chaos into a wholesome moment.",
@@ -117,9 +165,9 @@ FLAMINGDEATH_TEXTS = {
         "{a} unleashed a ridiculous laser shot on {t} and called it a clean finish.",
     ],
     "bored": [
-        "{a} flexed at {t} with maximum boredom energy and somehow made it intimidating.",
-        "{a} went full sleepy flex and still managed to make {t} feel personally attacked.",
-        "{a} looked at {t} like they were the problem and the problem was very much not okay.",
+        "{a} is so bored of {t} right now.",
+        "{a} yawns at {t}. Do something fun!",
+        "{a} stares at the ceiling while {t} keeps talking.",
     ],
     "poke": [
         "{a} kept poking {t} until even the silence started judging them.",
@@ -175,9 +223,11 @@ DISPLAY_NAME_OVERRIDES = {
     "facepalm": "facepalm at",
 }
 
+
 def _default_text(category: str):
     verb = DISPLAY_NAME_OVERRIDES.get(category, category)
     return lambda a, t: f"🔥 **[FlamingDeath Chaos]** {a.mention} used **{verb}** on {_fmt_target(t, 'everyone')}!"
+
 
 class ActionRetaliateView(discord.ui.View):
     def __init__(self, cog: "ActionsCog", category: str, original_author: discord.abc.User, target: discord.Member | None):
@@ -186,10 +236,10 @@ class ActionRetaliateView(discord.ui.View):
         self.category = category
         self.original_author = original_author
         self.target = target
+        self.message = None
 
-        label = self._build_button_label(category)
         self.action_button = discord.ui.Button(
-            label=label,
+            label=self._build_button_label(category),
             style=discord.ButtonStyle.secondary,
         )
         self.action_button.callback = self._on_click
@@ -197,25 +247,7 @@ class ActionRetaliateView(discord.ui.View):
 
     @staticmethod
     def _build_button_label(category: str) -> str:
-        replacements = {
-            "hug": "Hug",
-            "punch": "Punch",
-            "pat": "Pat",
-            "slap": "Slap",
-            "highfive": "High-Five",
-            "yeet": "Yeet",
-            "shoot": "Shoot",
-            "bored": "Bored",
-            "poke": "Poke",
-            "smug": "Smug",
-            "wave": "Wave",
-            "sleep": "Sleep",
-            "feed": "Feed",
-            "tickle": "Tickle",
-            "stare": "Stare",
-            "bonk": "Bonk",
-            "kick": "Kick",
-        }
+        replacements = {"highfive": "High-Five", "gg": "GG"}
         name = replacements.get(category, category.replace("_", " ").replace("-", " ").title())
         return f"🔄 {name} Back!"
 
@@ -228,57 +260,77 @@ class ActionRetaliateView(discord.ui.View):
             await interaction.response.send_message("⚠️ Only the target can retaliate!", ephemeral=True)
             return
 
-        self.disable_all_items()
-        await interaction.response.defer()
-        try:
-            await interaction.message.edit(view=self)
-        except discord.NotFound:
-            pass
+        wait = self.cog.cooldown_left(interaction.user.id)
+        if wait:
+            await interaction.response.send_message(f"Slow down! Try again in {wait}s.", ephemeral=True)
+            return
 
+        self.disable_all_items()
+        self.stop()
+        await interaction.response.edit_message(view=self)
         await self.cog._send_action(interaction.channel.send, interaction.user, self.category, self.original_author)
 
-class ActionsCog(commands.Cog):
-    def __init__(self, bot):
-        self.bot = bot
-        self.session: aiohttp.ClientSession | None = None
-        self.categories: dict[str, str] = {}
+    async def on_timeout(self):
+        self.disable_all_items()
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
 
+
+class ActionsCog(commands.Cog):
     SLASH_BUDGET = 40
 
     PRIORITY_CATEGORIES = [
+        "chappal", "pillow", "cookie", "popcorn", "gg",
         "hug", "punch", "pat", "slap", "highfive", "yeet",
         "shoot", "bored", "poke", "smug", "wave", "sleep", "feed",
         "tickle", "stare", "bonk", "kick",
     ]
+
+    def __init__(self, bot):
+        self.bot = bot
+        self.session: aiohttp.ClientSession | None = None
+        self.categories: dict[str, str] = {}
+        self.last_used: dict[int, float] = {}
 
     async def cog_load(self):
         self.session = aiohttp.ClientSession(
             headers={"User-Agent": "FlamingDeathBot/1.0 (Discord action commands)"}
         )
         await self._load_categories()
+        self.categories.update({name: "gif" for name in CUSTOM_GIFS})
         self._register_prefix_group()
         self._registered_slash_names: list[str] = []
         self._register_slash_commands()
 
-    def _register_slash_commands(self):
-        chosen: list[str] = []
-        for cat in self.PRIORITY_CATEGORIES:
-            if cat in self.categories and cat not in chosen:
-                chosen.append(cat)
-                if len(chosen) >= self.SLASH_BUDGET:
-                    break
+    def cooldown_left(self, user_id: int) -> int:
+        """Returns seconds left, or 0 and starts a new cooldown."""
+        now = time.monotonic()
+        left = self.last_used.get(user_id, float("-inf")) + COOLDOWN_SECONDS - now
+        if left > 0:
+            return int(left) + 1
+        self.last_used[user_id] = now
+        return 0
 
-        if len(chosen) < self.SLASH_BUDGET:
-            for cat in sorted(self.categories.keys()):
-                if cat not in chosen:
-                    chosen.append(cat)
-                    if len(chosen) >= self.SLASH_BUDGET:
-                        break
+    def _problem(self, author, category: str, target) -> str | None:
+        """Returns why the action can't run, or None if it can."""
+        if category in NEEDS_TARGET and target is None:
+            return "Mention someone first!"
+        wait = self.cooldown_left(author.id)
+        if wait:
+            return f"Slow down! Try again in {wait}s."
+        return None
+
+    def _register_slash_commands(self):
+        ordered = self.PRIORITY_CATEGORIES + sorted(self.categories)
+        chosen = [c for c in dict.fromkeys(ordered) if c in self.categories][:self.SLASH_BUDGET]
 
         for category in chosen:
             self._add_dynamic_slash(category)
 
-        print(f"🔥 Registered {len(chosen)} slash commands out of {len(self.categories)} live categories "
+        print(f"🔥 Registered {len(chosen)} slash commands out of {len(self.categories)} categories "
               f"({len(self.categories) - len(chosen)} more available via !flamy / text-trigger only).", flush=True)
 
     def _add_dynamic_slash(self, category: str):
@@ -286,8 +338,13 @@ class ActionsCog(commands.Cog):
         command_desc = COMMAND_DESCRIPTIONS.get(category, f"[FlamingDeath] {verb} someone!")
 
         async def _callback(interaction: discord.Interaction, target: discord.Member | None = None):
+            problem = self._problem(interaction.user, category, target)
+            if problem:
+                await interaction.response.send_message(problem, ephemeral=True)
+                return
             await interaction.response.defer()
-            await self._send_action(interaction.followup.send, interaction.user, category, target)
+            send = functools.partial(interaction.followup.send, wait=True)
+            await self._send_action(send, interaction.user, category, target)
 
         _callback.__name__ = category
         cmd = app_commands.Command(
@@ -326,9 +383,12 @@ class ActionsCog(commands.Cog):
             print(f"⚠️ Failed to fetch nekos.best /endpoints: {e}", flush=True)
 
         print("⚠️ Falling back to static category list.", flush=True)
-        self.categories = STATIC_FALLBACK_CATEGORIES
+        self.categories = dict(STATIC_FALLBACK_CATEGORIES)
 
     async def get_anime_gif(self, category: str) -> str:
+        if category in CUSTOM_GIFS:
+            return CUSTOM_GIFS[category]
+
         url = f"https://nekos.best/api/v2/{category}"
         try:
             async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
@@ -342,8 +402,13 @@ class ActionsCog(commands.Cog):
         return FALLBACK_GIF
 
     def _text_for(self, category: str):
-        variants = FLAMINGDEATH_TEXTS.get(category)
-        if isinstance(variants, list) and variants:
+        if category == "chappal":
+            outcome = random.choices(["hit", "miss", "boomerang"], weights=[65, 25, 10])[0]
+            variants = CHAPPAL_TEXTS[outcome]
+        else:
+            variants = FLAMINGDEATH_TEXTS.get(category)
+
+        if variants:
             return lambda a, t: random.choice(variants).format(
                 a=a.mention,
                 t=_fmt_target(t, "everyone"),
@@ -355,11 +420,12 @@ class ActionsCog(commands.Cog):
         text = self._text_for(category)(author, target)
 
         embed = discord.Embed(description=text, color=discord.Color.from_rgb(255, 69, 0))
-        embed.set_image(url=gif_url)
+        if gif_url:
+            embed.set_image(url=gif_url)
         embed.set_footer(text="FlamingDeath Action Arena", icon_url=author.display_avatar.url)
 
         view = ActionRetaliateView(self, category, author, target)
-        await destination_send(embed=embed, view=view)
+        view.message = await destination_send(embed=embed, view=view)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -371,6 +437,10 @@ class ActionsCog(commands.Cog):
             action = parts[1].lower()
             if action in self.categories:
                 target = message.mentions[0] if message.mentions else None
+                problem = self._problem(message.author, action, target)
+                if problem:
+                    await message.channel.send(problem, delete_after=5)
+                    return
                 await self._send_action(message.channel.send, message.author, action, target)
 
     def _register_prefix_group(self):
@@ -382,6 +452,10 @@ class ActionsCog(commands.Cog):
 
         def make_subcommand(cat_name: str):
             async def _cmd(ctx: commands.Context, target: discord.Member | None = None):
+                problem = self._problem(ctx.author, cat_name, target)
+                if problem:
+                    await ctx.send(problem, delete_after=5)
+                    return
                 await self._send_action(ctx.send, ctx.author, cat_name, target)
             _cmd.__name__ = f"flamy_{cat_name}"
             return commands.Command(_cmd, name=cat_name)
@@ -390,6 +464,7 @@ class ActionsCog(commands.Cog):
             group.add_command(make_subcommand(category))
 
         self.bot.add_command(group)
+
 
 async def setup(bot):
     await bot.add_cog(ActionsCog(bot))
