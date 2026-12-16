@@ -11,8 +11,17 @@ FALLBACK_GIF = "https://media.tenor.com/gbf398P3xTEAAAAC/hug-anime.gif"
 COOLDOWN_SECONDS = 5
 
 # Our own actions (not from nekos.best). Paste direct GIF links here.
-# Empty = the message is sent without a GIF.
+# Empty = a similar nekos.best GIF is used instead (see SUBSTITUTE_CATEGORIES).
 CUSTOM_GIFS = {"chappal": "", "pillow": "", "cookie": "", "popcorn": "", "gg": ""}
+
+# Which nekos.best GIF each custom action borrows
+SUBSTITUTE_CATEGORIES = {
+    "chappal": "yeet",
+    "pillow": "bonk",
+    "cookie": "feed",
+    "popcorn": "sip",
+    "gg": "highfive",
+}
 
 # These actions need someone to be mentioned
 NEEDS_TARGET = {"chappal", "pillow", "cookie"}
@@ -386,10 +395,13 @@ class ActionsCog(commands.Cog):
         self.categories = dict(STATIC_FALLBACK_CATEGORIES)
 
     async def get_anime_gif(self, category: str) -> str:
-        if category in CUSTOM_GIFS:
+        if CUSTOM_GIFS.get(category):
             return CUSTOM_GIFS[category]
 
-        url = f"https://nekos.best/api/v2/{category}"
+        # Custom actions without their own link borrow a similar GIF
+        api_category = SUBSTITUTE_CATEGORIES.get(category, category)
+
+        url = f"https://nekos.best/api/v2/{api_category}"
         try:
             async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 if resp.status == 200:
@@ -397,8 +409,10 @@ class ActionsCog(commands.Cog):
                     results = data.get("results", [])
                     if results:
                         return results[0].get("url", FALLBACK_GIF)
+                else:
+                    print(f"⚠️ Nekos API returned {resp.status} for '{api_category}'", flush=True)
         except Exception as e:
-            print(f"⚠️ Nekos API Error for '{category}': {e}", flush=True)
+            print(f"⚠️ Nekos API Error for '{api_category}': {e}", flush=True)
         return FALLBACK_GIF
 
     def _text_for(self, category: str):
