@@ -430,12 +430,17 @@ class ActionsCog(commands.Cog):
             async with self.session.get(link, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 if resp.status == 200:
                     page = await resp.text()
+                    meta_priority = ("og:image:secure_url", "og:image", "twitter:image")
+                    candidates: dict[str, str] = {}
                     for tag in re.findall(r"<meta\b[^>]*>", page):
-                        if re.search(r"""["']og:image["']""", tag):
-                            found = re.search(r"""content=["']([^"']+)["']""", tag)
-                            if found:
-                                self.gif_cache[link] = html.unescape(found[1])
-                                return self.gif_cache[link]
+                        name_match = re.search(r"""(?:property|name)=["']([^"']+)["']""", tag)
+                        content_match = re.search(r"""content=["']([^"']+)["']""", tag)
+                        if name_match and content_match and name_match[1] in meta_priority:
+                            candidates[name_match[1]] = html.unescape(content_match[1])
+                    for key in meta_priority:
+                        if key in candidates:
+                            self.gif_cache[link] = candidates[key]
+                            return candidates[key]
                 print(f"⚠️ No GIF found at {link} (status {resp.status})", flush=True)
         except Exception as e:
             print(f"⚠️ Klipy error for {link}: {e}", flush=True)
@@ -444,10 +449,13 @@ class ActionsCog(commands.Cog):
     async def get_anime_gif(self, category: str) -> str:
         custom = CUSTOM_GIFS.get(category)
         if custom:
-            link = random.choice(custom) if isinstance(custom, list) else custom
-            direct = await self._resolve_gif(link)
-            if direct:
-                return direct
+            links = custom if isinstance(custom, list) else [custom]
+            shuffled = links[:]
+            random.shuffle(shuffled)
+            for link in shuffled:
+                direct = await self._resolve_gif(link)
+                if direct:
+                    return direct
 
         # Custom actions without a working link borrow a similar GIF
         api_category = SUBSTITUTE_CATEGORIES.get(category, category)
