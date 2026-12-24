@@ -1,7 +1,5 @@
 import functools
-import html
 import random
-import re
 import time
 
 import discord
@@ -12,36 +10,14 @@ import aiohttp
 FALLBACK_GIF = "https://media.tenor.com/gbf398P3xTEAAAAC/hug-anime.gif"
 COOLDOWN_SECONDS = 5
 
-# Our own actions (not from nekos.best). Paste direct GIF links, Klipy page links, or lists of them here.
+# Our own actions (not from nekos.best). Paste direct GIF links here.
 # Empty = a similar nekos.best GIF is used instead (see SUBSTITUTE_CATEGORIES).
-CUSTOM_GIFS: dict[str, str | list[str]] = {
-    "chappal": [
-        "https://klipy.com/gifs/the-demon-prince-of-momochi-shoe",
-        "https://klipy.com/gifs/kamen-rider-w-fuuto-tantei-12",
-        "https://klipy.com/gifs/momoshiki-chappal-chappalgan",
-    ],
-    "pillow": [
-        "https://klipy.com/gifs/pillow-attack",
-        "https://klipy.com/gifs/get-smacked-with-a-pillow-get-smacked-with-a-pillow-boy",
-        "https://klipy.com/gifs/mahiru-tsuyuzaki-mahiru-tsuyuzaki-pillow",
-        "https://klipy.com/gifs/anime-pillow-5",
-        "https://klipy.com/gifs/pillow-throw",
-        "https://klipy.com/gifs/kon-pillow",
-        "https://klipy.com/gifs/columbina-gets-hit-with-pillow-2",
-        "https://klipy.com/gifs/throw-pillow",
-        "https://klipy.com/gifs/pillow-pillow-fight-21",
-        "https://klipy.com/gifs/zenit-su-pillow-fight",
-        "https://klipy.com/gifs/naru-anime-2",
-    ],
-    "cookie": "",
-    "popcorn": "",
-    "gg": "",
-}
+CUSTOM_GIFS = {"chappal": "", "pillow": "", "cookie": "", "popcorn": "", "gg": ""}
 
-# Which nekos.best GIF each custom action borrows (used if CUSTOM_GIFS entry is empty or fails)
+# Which nekos.best GIF each custom action borrows
 SUBSTITUTE_CATEGORIES = {
-    "chappal": "yeet",
-    "pillow": "bonk",
+    "chappal": "slipper",
+    "pillow": "pillow",
     "cookie": "feed",
     "popcorn": "sip",
     "gg": "highfive",
@@ -301,8 +277,7 @@ class ActionRetaliateView(discord.ui.View):
         self.disable_all_items()
         self.stop()
         await interaction.response.edit_message(view=self)
-        send = functools.partial(interaction.followup.send, wait=True)
-        await self.cog._send_action(send, interaction.user, self.category, self.original_author)
+        await self.cog._send_action(interaction.channel.send, interaction.user, self.category, self.original_author)
 
     async def on_timeout(self):
         self.disable_all_items()
@@ -328,7 +303,6 @@ class ActionsCog(commands.Cog):
         self.session: aiohttp.ClientSession | None = None
         self.categories: dict[str, str] = {}
         self.last_used: dict[int, float] = {}
-        self.gif_cache: dict[str, str] = {}
 
     async def cog_load(self):
         self.session = aiohttp.ClientSession(
@@ -420,44 +394,11 @@ class ActionsCog(commands.Cog):
         print("⚠️ Falling back to static category list.", flush=True)
         self.categories = dict(STATIC_FALLBACK_CATEGORIES)
 
-    async def _resolve_gif(self, link: str) -> str | None:
-        """Turns a Klipy page link into its direct GIF link."""
-        if not link.startswith("https://klipy.com/gifs/"):
-            return link
-        if link in self.gif_cache:
-            return self.gif_cache[link]
-        try:
-            async with self.session.get(link, timeout=aiohttp.ClientTimeout(total=5)) as resp:
-                if resp.status == 200:
-                    page = await resp.text()
-                    meta_priority = ("og:image:secure_url", "og:image", "twitter:image")
-                    candidates: dict[str, str] = {}
-                    for tag in re.findall(r"<meta\b[^>]*>", page):
-                        name_match = re.search(r"""(?:property|name)=["']([^"']+)["']""", tag)
-                        content_match = re.search(r"""content=["']([^"']+)["']""", tag)
-                        if name_match and content_match and name_match[1] in meta_priority:
-                            candidates[name_match[1]] = html.unescape(content_match[1])
-                    for key in meta_priority:
-                        if key in candidates:
-                            self.gif_cache[link] = candidates[key]
-                            return candidates[key]
-                print(f"⚠️ No GIF found at {link} (status {resp.status})", flush=True)
-        except Exception as e:
-            print(f"⚠️ Klipy error for {link}: {e}", flush=True)
-        return None
-
     async def get_anime_gif(self, category: str) -> str:
-        custom = CUSTOM_GIFS.get(category)
-        if custom:
-            links = custom if isinstance(custom, list) else [custom]
-            shuffled = links[:]
-            random.shuffle(shuffled)
-            for link in shuffled:
-                direct = await self._resolve_gif(link)
-                if direct:
-                    return direct
+        if CUSTOM_GIFS.get(category):
+            return CUSTOM_GIFS[category]
 
-        # Custom actions without a working link borrow a similar GIF
+        # Custom actions without their own link borrow a similar GIF
         api_category = SUBSTITUTE_CATEGORIES.get(category, category)
 
         url = f"https://nekos.best/api/v2/{api_category}"
@@ -509,9 +450,7 @@ class ActionsCog(commands.Cog):
         if len(parts) >= 2 and parts[0].lower() == "flamy":
             action = parts[1].lower()
             if action in self.categories:
-                # Use the typed @mention, not the person being replied to
-                found = re.search(r"<@!?(\d+)>", message.content)
-                target = discord.utils.get(message.mentions, id=int(found[1])) if found else None
+                target = message.mentions[0] if message.mentions else None
                 problem = self._problem(message.author, action, target)
                 if problem:
                     await message.channel.send(problem, delete_after=5)
