@@ -18,10 +18,10 @@ DEFAULT_HEADERS = {
 }
 
 
-def build_help_embed() -> discord.Embed:
-    """Single help embed. Kept under Discord's limits (1024 chars/field, 6000 total)."""
-    embed = discord.Embed(
-        title="🔥 FlamingDeath Command Center 🔥",
+def build_help_embeds() -> list[discord.Embed]:
+    """Two help embeds so all commands stay safely under Discord's 6000-char limit."""
+    embed1 = discord.Embed(
+        title="🔥 FlamingDeath Command Center (1/2) 🔥",
         description=(
             "Welcome Eternal member! Here is the full list of operational commands.\n"
             "💎 Our currency is **Vrelars** (1 Vrelar, 2 Vrelars...)."
@@ -29,7 +29,7 @@ def build_help_embed() -> discord.Embed:
         color=discord.Color.teal()
     )
 
-    embed.add_field(
+    embed1.add_field(
         name="🐉 General & Utility Commands",
         value=(
             "`/ping` - Check latency matrix.\n"
@@ -43,7 +43,7 @@ def build_help_embed() -> discord.Embed:
         inline=False
     )
 
-    embed.add_field(
+    embed1.add_field(
         name="🎭 Action Commands — 40 as Slash Commands!",
         value=(
             "`hug` `punch` `pat` `slap` `highfive` `yeet` `shoot` `bored` `poke` `smug` "
@@ -58,7 +58,7 @@ def build_help_embed() -> discord.Embed:
         inline=False
     )
 
-    embed.add_field(
+    embed1.add_field(
         name="✨ More Actions — Text/Prefix Only",
         value=(
             "`nope` `nya` `peck` `pout` `run` `salute` `shake` `shocked` `shrug` `sip` "
@@ -68,7 +68,7 @@ def build_help_embed() -> discord.Embed:
         inline=False
     )
 
-    embed.add_field(
+    embed1.add_field(
         name="🎨 AI & Vision Commands",
         value=(
             "`/imagine <prompt>` - Generate AI images via Pollinations.ai!\n"
@@ -77,96 +77,82 @@ def build_help_embed() -> discord.Embed:
         inline=False
     )
 
-    embed.add_field(
-        name="💎 Vrelars Economy",
+    embed1.add_field(
+        name="💎 Vrelars Economy & Social",
         value=(
             "`/flamy-oracle` - Interactive Faction Dashboard.\n"
-            "`/profile [member]` - Member card, Vrelars, streak & XP boost.\n"
-            "`/daily` - Daily rations; streak bonus + 🎊 7-day milestone bonus.\n"
-            "`/work` - Complete faction tasks for Vrelars.\n"
-            "`/give <member> <amount>` - Gift Vrelars to another member.\n"
-            "`/quest view` - See today's mission & progress.\n"
-            "`/quest claim` - Collect bonus Vrelars for a finished mission.\n"
-            "`/leaderboard` - Top Vrelar hoarders in the faction."
+            "`/profile [member]` & `/rank` - Member card, Vrelars, streak, level & XP.\n"
+            "`/daily` & `/work` - Daily rations (7-day streak milestones) & shifts.\n"
+            "`/give <member> <amount>` - Gift Vrelars safely.\n"
+            "`/trade <member>` - Two-way Vrelars & consumable trade (both confirm).\n"
+            "`/pool contribute <amount>` & `/pool status` - Faction pool & top donors.\n"
+            "`/quest view`, `/quest claim`, `/quest reroll` - Daily missions & reroll.\n"
+            "`/leaderboard [category]` - Net worth, vault, XP & activity boards."
         ),
         inline=False
     )
 
-    embed.add_field(
-        name="🎲 Lair Mini-Games",
+    embed2 = discord.Embed(
+        title="🔥 FlamingDeath Command Center (2/2) 🔥",
+        color=discord.Color.teal()
+    )
+
+    embed2.add_field(
+        name="🎲 Lair Mini-Games & Events",
         value=(
-            "`/slots` - Play the Dragon Slot Machine (10 Vrelars per spin).\n"
-            "`/roll <bet> <guess>` - Bet on a dragon die roll (1-6).\n"
-            "`/cards <bet>` - Draw against Flamy, highest card wins!\n"
-            "`/highlow <bet> <guess>` - Guess if the next number is higher or lower.\n"
-            "`/fish` - Hunt for rare river catches.\n"
-            "`/crime` - Attempt high-risk raids for Vrelars."
+            "`/slots` - Dragon Slot Machine (10 Vrelars/spin).\n"
+            "`/roll <bet> <1-6>`, `/cards <bet>`, `/highlow <bet> <higher/lower>`.\n"
+            "`/fish` & `/crime` - River fishing & risky raids.\n"
+            "`/duel <member> <bet>` - 1v1 roll duel with escrow stakes.\n"
+            "`/raid start` (Admin) + Attack button - Co-op boss raid (2x HP pool).\n"
+            "`/drop`, `/trivia`, `/autodrop` (Admin) - Timed drops & trivia."
         ),
         inline=False
     )
 
-    embed.add_field(
-        name="🏦 Vault & Shop System",
+    embed2.add_field(
+        name="🐉 Dragon Pets",
         value=(
-            "`/vault balance` - Check wallet and vault savings.\n"
-            "`/vault deposit <amount>` - Move Vrelars to your vault.\n"
-            "`/vault withdraw <amount>` - Withdraw from your vault.\n"
-            "`/vault bonus` - Daily 2% vault interest (max 500 Vrelars).\n"
-            "`/shop` - Browse marketplace items.\n"
-            "`/buy <item_id>` - `guard` & `aura` grant a role instantly; "
-            "`xpboost` gives 24h of Double XP.\n"
-            "`/inventory` - View purchased items & active boosts."
+            "`/pet adopt <name>` - Adopt a dragon (1,000 Vrelars, max 1).\n"
+            "`/pet view` - Check level (max 10), work bonus (+2%/lv) & raid bonus (+3%/lv).\n"
+            "`/pet feed` - Feed every 4h (50 Vrelars) for +25 XP."
         ),
         inline=False
     )
 
-    embed.add_field(
-        name="🛠️ Admin Economy Tools",
+    embed2.add_field(
+        name="🏦 Vault, Shop & Consumables",
         value=(
-            "`/giveall <amount>` - Give every member Vrelars.\n"
-            "`/adjustbalance <member> <add|remove|set> <amount>` - Edit a wallet.\n"
-            "`/setshoprole <item> <role>` - Link `guard`/`aura` to a role."
+            "`/vault balance|deposit|withdraw|bonus` - Savings & 2% daily interest (cap 500).\n"
+            "`/shop`, `/buy <item_id> [qty]`, `/inventory` - Roles, `xpboost` & items.\n"
+            "`/items [toggle]` - View/arm consumables: `crime_shield`, `luck_charm`, "
+            "`streak_freeze`, `quest_reroll`."
         ),
         inline=False
     )
 
-    embed.add_field(
-        name="📈 XP & Rank System",
+    embed2.add_field(
+        name="📈 XP, Progression Board & Roles",
         value=(
-            "`/rank` - View your faction level & XP progress.\n"
-            "`/rankroles list` - See rank role rewards.\n"
-            "`/rankroles set <level> <role>` - Assign rank rewards (Admin).\n"
-            "`/xpsettings <min> <max> <cooldown>` - Configure XP (Admin)."
+            "`/rankroles list` & `/rankroles set <level> <role>` (Admin).\n"
+            "`/xpsettings <min> <max> <cooldown>` (Admin).\n"
+            "`/statspanel #stats-board` (Admin) - Pinned private-button board.\n"
+            "`/wings`, `/roleselect`, `/addselfrole`, `/claimrole`, `/setclaimrole`."
         ),
         inline=False
     )
 
-    embed.add_field(
-        name="🛡️ Roles & Membership",
+    embed2.add_field(
+        name="🛠️ Admin Economy & Info",
         value=(
-            "`/wings` - Check your faction roles.\n"
-            "`/roleselect` - Pick self-assignable roles.\n"
-            "`/addselfrole <role>` - Add role to picker (Admin).\n"
-            "`/claimrole <code>` - Claim event-specific roles.\n"
-            "`/setclaimrole <code> <role>` - Register claimable role (Admin)."
+            "`/giveall <amount>`, `/adjustbalance`, `/setshoprole`, `/auditlog`.\n"
+            "`/poll`, `/facstats`, `/avatar [member]`, `/roast`, `/match`, `/calc`."
         ),
         inline=False
     )
 
-    embed.add_field(
-        name="📊 Info & Fun",
-        value=(
-            "`/facstats` - Server statistics.\n"
-            "`/avatar [member]` - Display a member's avatar.\n"
-            "`/roast [member]` - Get playfully roasted!\n"
-            "`/match <member>` - Test compatibility.\n"
-            "`/calc <expression>` - Quick math calculator."
-        ),
-        inline=False
-    )
-
-    embed.set_footer(text="Guarding Eternal Faction | Type !help or flamy help anytime")
-    return embed
+    embed2.set_footer(text="Guarding Eternal Faction | Type !help or flamy help anytime")
+    return [embed1, embed2]
 
 
 class FactionBotCommands(commands.Cog):
@@ -181,7 +167,7 @@ class FactionBotCommands(commands.Cog):
 
         # Triggers are kept narrow to avoid overlap with the ActionsCog command group
         if message.content.lower().strip() in HELP_TRIGGERS:
-            await message.channel.send(embed=build_help_embed())
+            await message.channel.send(embeds=build_help_embeds())
 
     async def _async_fetch_web_content(self, url: str) -> str:
         try:
@@ -203,7 +189,7 @@ class FactionBotCommands(commands.Cog):
 
     @app_commands.command(name="help", description="Show all available features of FlamingDeath")
     async def help_command(self, interaction: discord.Interaction):
-        await interaction.response.send_message(embed=build_help_embed(), ephemeral=False)
+        await interaction.response.send_message(embeds=build_help_embeds(), ephemeral=False)
 
     @app_commands.command(name="imagine", description="Generate an AI image using Pollinations.ai")
     @app_commands.describe(prompt="Describe the image you want to create")
