@@ -547,7 +547,7 @@ class StatsPanelView(SafeView):
         super().__init__(timeout=None)
         self.cog = cog
         for label, emoji, style, custom_id, handler, row in (
-            ("Mera EXP & Stats", "📊", discord.ButtonStyle.primary, "fd_panel_stats", self._stats, 0),
+            ("EXP & Stats", "📊", discord.ButtonStyle.primary, "fd_panel_stats", self._stats, 0),
             ("Claim Daily", "🎁", discord.ButtonStyle.success, "fd_panel_daily", self._daily, 0),
             ("Top Leaderboard", "🏆", discord.ButtonStyle.secondary, "fd_panel_lb", self._board, 0),
             ("Daily Mission", "📜", discord.ButtonStyle.secondary, "fd_panel_quest", self._quest, 1),
