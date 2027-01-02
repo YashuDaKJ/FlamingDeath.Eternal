@@ -1,4 +1,5 @@
 import io
+import re
 import asyncio
 import urllib.parse
 from bs4 import BeautifulSoup
@@ -16,6 +17,19 @@ HELP_TRIGGERS = {"!help", "flamy help", "help flamy", "?help"}
 DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
+
+MAX_COPY_FILES = 10
+MESSAGE_LINK = re.compile(
+    r"<?https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/\d+/(\d+)/(\d+)/?>?")
+
+
+def parse_message_ref(value: str):
+    """Message link, 'channelID-messageID' or bare ID -> (channel_id or None, message_id), else None."""
+    value = value.strip()
+    match = MESSAGE_LINK.fullmatch(value) or re.fullmatch(r"(\d{17,20})-(\d{17,20})", value)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    return (None, int(value)) if re.fullmatch(r"\d{17,20}", value) else None
 
 
 def build_help_embeds() -> list[discord.Embed]:
@@ -169,6 +183,11 @@ class FactionBotCommands(commands.Cog):
         if message.content.lower().strip() in HELP_TRIGGERS:
             await message.channel.send(embeds=build_help_embeds())
 
+    async def _send_long(self, interaction, text: str):
+        """Send long AI text without breaking code blocks or pinging anyone."""
+        for chunk in self.bot.split_message(text):
+            await interaction.followup.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+
     async def _async_fetch_web_content(self, url: str) -> str:
         try:
             async with self.bot.session.get(url, headers=DEFAULT_HEADERS, timeout=10) as resp:
@@ -239,13 +258,7 @@ class FactionBotCommands(commands.Cog):
         await interaction.response.defer()
         try:
             answer = await self.bot.get_gemini_response(question, interaction.user.id)
-            formatted_response = f"**Your question:** {question}\n\n**Answer:** {answer}"
-            if len(formatted_response) > 2000:
-                await interaction.followup.send(f"**Your question:** {question}")
-                for i in range(0, len(answer), 1900):
-                    await interaction.followup.send(f"**Answer (part):** {answer[i:i + 1900]}")
-            else:
-                await interaction.followup.send(formatted_response)
+            await self._send_long(interaction, f"**Your question:** {question}\n\n**Answer:** {answer}")
         except Exception as e:
             await interaction.followup.send(f"🔥 *Grrr...* Error: {str(e)}")
 
@@ -292,54 +305,106 @@ class FactionBotCommands(commands.Cog):
         try:
             ai_prompt = f"Summarize the web page content concisely:\nWebsite URL: {url}\nWebsite Content:\n{web_raw_data}"
             summary = await self.bot.get_gemini_response(ai_prompt, interaction.user.id)
-            await interaction.followup.send(f"🌐 **Web Reader Report:** {url}\n\n{summary}")
+            await self._send_long(interaction, f"🌐 **Web Reader Report:** {url}\n\n{summary}")
         except Exception as e:
             await interaction.followup.send(f"🔥 Web read error: {str(e)}")
 
-    @app_commands.command(name="copy", description="Copy a message, send text, or reply anonymously (Admin Only)")
-    async def copy(
-        self,
-        interaction: discord.Interaction,
-        message_input: str,
-        reply_text: str = None,
-        target_channel: discord.TextChannel = None
-    ):
-        if interaction.user.id not in ADMIN_IDS:
-            await interaction.response.send_message("🔥 *Growls...* Only the high keepers can command me!", ephemeral=True)
-            return
-
-        await interaction.response.defer(ephemeral=True)
-        destination = target_channel or interaction.channel
-
+    # ---------- /copy ----------
+    async def _find_message(self, interaction, ref, default_channel):
+        """Resolve (channel_id, message_id) in this server. Returns (message, error)."""
+        channel_id, message_id = ref
+        channel = default_channel
         try:
-            if message_input.strip().isdigit():
-                msg_id = int(message_input.strip())
-                original_msg = await interaction.channel.fetch_message(msg_id)
-
-                if reply_text:
-                    await original_msg.reply(reply_text)
-                    await interaction.followup.send(f"🤫 **Secret Output:** Replied to message `{msg_id}` in {interaction.channel.mention}!", ephemeral=True)
-                else:
-                    files = [await attachment.to_file() for attachment in original_msg.attachments]
-                    new_msg = await destination.send(content=original_msg.content, files=files)
-
-                    for reaction in original_msg.reactions:
-                        try:
-                            await new_msg.add_reaction(reaction.emoji)
-                        except discord.HTTPException:
-                            pass
-
-                    await interaction.followup.send(f"🤫 **Secret Output:** Cloned message `{msg_id}` to {destination.mention}!", ephemeral=True)
-            else:
-                await destination.send(content=message_input)
-                await interaction.followup.send(f"🤫 **Secret Output:** Dispatched text directly to {destination.mention}!", ephemeral=True)
-
+            if channel_id:
+                channel = (interaction.guild.get_channel_or_thread(channel_id)
+                           or await interaction.guild.fetch_channel(channel_id))
+            if not channel.permissions_for(interaction.user).view_channel:
+                return None, "You can't view that channel."
+            return await channel.fetch_message(message_id), None
         except discord.NotFound:
-            await interaction.followup.send(f"❌ Could not find message ID `{message_input}` in this channel.", ephemeral=True)
+            return None, "Message not found. A bare ID only works in this channel; otherwise use the link."
         except discord.Forbidden:
-            await interaction.followup.send(f"❌ I lack permission to send messages in {destination.mention}.", ephemeral=True)
-        except Exception as e:
-            await interaction.followup.send(f"❌ Copy execution error: {str(e)}", ephemeral=True)
+            return None, "I need View Channel and Read Message History there."
+        except (discord.HTTPException, discord.InvalidData, AttributeError):
+            return None, "I couldn't open that message. Check that the link is from this server."
+
+    def _remember_copy(self, destination, sent, replied, reason):
+        """Store the sent message as the bot's own. The reason never reaches Discord or the database."""
+        memory = getattr(self.bot, "memory", None)
+        if memory is None:
+            return
+        key = str(destination.id)
+        if replied and replied.id not in memory.index:
+            memory.add(key, replied.id, replied.author.display_name,
+                       self.bot.message_text(replied), in_window=False)
+        memory.add_copy(key, sent.id, self.bot.user.display_name, self.bot.message_text(sent),
+                        replied.id if replied else None, reason)
+
+    @app_commands.command(name="copy", description="Send, reply or clone a message as the bot (Admin)")
+    @app_commands.guild_only()
+    @app_commands.describe(message_input="Text to send, or a message link/ID to clone",
+                           reply_to="Message link or ID to reply to with your text",
+                           target_channel="Where to send or clone (ignored for replies)",
+                           reason="Private note for the bot's memory. Never posted.")
+    async def copy(self, interaction: discord.Interaction, message_input: str,
+                   reply_to: str = None, target_channel: discord.TextChannel = None,
+                   reason: app_commands.Range[str, 1, 500] = None):
+        user = interaction.user
+        if not (user.id in ADMIN_IDS or user.id in getattr(self.bot, "ADMIN_IDS", ())
+                or user.id == interaction.guild.owner_id or user.guild_permissions.administrator):
+            return await interaction.response.send_message(
+                "🔥 *Growls...* Only the high keepers can command me!", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+
+        async def refuse(text):
+            await interaction.followup.send(f"❌ {text}", ephemeral=True)
+
+        destination = target_channel or interaction.channel
+        source_ref = parse_message_ref(message_input)
+        reply_ref = parse_message_ref(reply_to) if reply_to else None
+        if reply_to and not reply_ref:
+            return await refuse("`reply_to` must be a message link or message ID.")
+
+        original = replied = None
+        if source_ref:
+            original, error = await self._find_message(interaction, source_ref, interaction.channel)
+            if error:
+                return await refuse(error)
+        if reply_ref:
+            replied, error = await self._find_message(interaction, reply_ref, destination)
+            if error:
+                return await refuse(error)
+            destination = replied.channel
+
+        text = original.content if original else message_input
+        if len(text) > 2000:
+            return await refuse("That text is over Discord's 2000 character limit.")
+        files, used, skipped = [], 0, 0
+        try:
+            for att in (original.attachments if original else []):
+                if len(files) >= MAX_COPY_FILES or used + att.size > interaction.guild.filesize_limit:
+                    skipped += 1
+                    continue
+                files.append(await att.to_file(spoiler=att.is_spoiler()))
+                used += att.size
+            if not text and not files:
+                return await refuse("Nothing to send: no text, and no attachment within the size limit.")
+            send = replied.reply if replied else destination.send
+            sent = await send(text or None, files=files, allowed_mentions=discord.AllowedMentions(
+                everyone=False, roles=False, users=True))
+        except discord.HTTPException as e:
+            return await refuse(f"Send failed: {str(e)[:200]}")
+
+        self._remember_copy(destination, sent, replied, reason)
+        if original and not replied:            # clones keep their reactions, as before
+            for reaction in original.reactions:
+                try:
+                    await sent.add_reaction(reaction.emoji)
+                except discord.HTTPException:
+                    pass
+        note = f" Skipped {skipped} attachment(s) over the limit." if skipped else ""
+        await interaction.followup.send(
+            f"🤫 **Secret Output:** {'Replied' if replied else 'Sent'}: {sent.jump_url}{note}", ephemeral=True)
 
     @app_commands.command(name="analyze", description="Let FlamingDeath look at your photos, videos, or audio files")
     @app_commands.checks.cooldown(1, 10.0, key=lambda i: i.user.id)
@@ -348,19 +413,24 @@ class FactionBotCommands(commands.Cog):
         if not attachment.content_type:
             await interaction.followup.send("🔥 *Grrr...* I can't read this file format!")
             return
+        if attachment.size > 10 * 1024 * 1024:
+            await interaction.followup.send("📦 That file is too big for my claws (max 10 MB).")
+            return
         try:
             attachment_data = None
             if hasattr(self.bot, 'session') and self.bot.session:
-                async with self.bot.session.get(attachment.url, headers=DEFAULT_HEADERS) as resp:
+                async with self.bot.session.get(attachment.url, headers=DEFAULT_HEADERS, timeout=20) as resp:
                     if resp.status == 200:
                         file_bytes = await resp.read()
-                        attachment_data = {'mime_type': attachment.content_type, 'data': file_bytes}
+                        attachment_data = {'mime_type': attachment.content_type.split(';')[0], 'data': file_bytes}
 
             if attachment_data and hasattr(self.bot, 'get_gemini_response'):
                 response_text = await self.bot.get_gemini_response(prompt, interaction.user.id, attachment_data)
-                await interaction.followup.send(f"🐉 **FlamingDeath Vision:** {response_text}")
+                await self._send_long(interaction, f"🐉 **FlamingDeath Vision:** {response_text}")
             else:
                 await interaction.followup.send("🔥 Could not download attachment or Gemini handler missing.")
+        except asyncio.TimeoutError:
+            await interaction.followup.send("🔥 The download took too long. Try again!")
         except Exception as e:
             await interaction.followup.send(f"🔥 Error: {str(e)}")
 
